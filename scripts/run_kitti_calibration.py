@@ -438,7 +438,9 @@ def main():
     # overlay on the held-out frame with the most points, worst initial draw
     fi = int(np.argmax([len(f.q_point) for f in Ptest.frames]))
     f = Ptest.frames[fi]
-    wi = int(np.argmax([r["init"]["rot_deg"] + r["init"]["trans_cm"] / 5 for r in rows]))
+    # largest initial error among the draws that converged (a failed draw would mislabel the panel)
+    cand = [i for i, r in enumerate(rows) if r["success"]] or list(range(len(rows)))
+    wi = max(cand, key=lambda i: rows[i]["init"]["rot_deg"] + rows[i]["init"]["trans_cm"] / 5)
     T0, dt0 = draws[wi]
     best = report["draws"]["base"][wi]
     rs = [r for (kind, k, j, _), r in zip(meta, res) if kind == "draw" and k == "base" and j == wi]
