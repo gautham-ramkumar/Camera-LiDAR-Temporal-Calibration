@@ -28,16 +28,35 @@ Targetless calibration that estimates a camera–LiDAR **rotation R, translation
 
 Final estimate (joint + distortion): **Δt = +16.94 ± 2.42 ms**, k1 = −0.344 ± 0.022, k2 = +0.079 ± 0.022. The Δt cost profile has a single minimum, removing the old −120 ms alias. Why this differs from the −19.49 ms stamp offset: [docs/time_offset_reconciliation.md](docs/time_offset_reconciliation.md).
 
-![KITTI 0005: perturbed start, joint estimate, ground truth](results/kitti/drive_0005/overlay_before_after.jpg)
-*KITTI 0005 held-out frame: perturbed start (top), joint estimate (middle), KITTI ground truth (bottom). Green < 2 px, yellow < 5 px, red ≥ 5 px from the nearest image edge.*
-
-<img src="results/kitti/drive_0005/dt_profile.png" width="520" alt="Δt cost profile at the KITTI GT pose for 0 and ±30 ms injected shifts">
-
-*Δt cost at the ground-truth pose: the minimum moves by the injected ±30 ms (5 ms grid).*
-
 **Limitation.** On KITTI drive 0013 (fast, almost straight road lined with fence and foliage) the edge cost is degenerate: wrong poses score as well as ground truth and **0/12 draws converge**. The method needs scene structure and some turning; see [docs/kitti_validation.md](docs/kitti_validation.md#drive-0013-open-road-fast-almost-straight-fails).
 
-## How it works
+## Figures
+
+<table>
+  <tr>
+    <th width="50%">KITTI drive 0005 (ground truth available)</th>
+    <th width="50%">huntington.mcap (own recording)</th>
+  </tr>
+  <tr>
+    <td><img src="results/kitti/drive_0005/overlay_before_after.jpg" alt="KITTI 0005: perturbed start, joint estimate, ground truth"></td>
+    <td><img src="results/joint_distortion/overlays/overlay_00_t073p5s_test_yaw47dps.png" alt="huntington held-out frame at 47 deg/s: initial, two-stage, joint pinhole, joint k1_k2"></td>
+  </tr>
+  <tr>
+    <td><sub>Held-out frame. Top to bottom: perturbed start, joint estimate, KITTI ground truth. Green &lt; 2 px, yellow &lt; 5 px, red &ge; 5 px from the nearest image edge.</sub></td>
+    <td><sub>Held-out frame during a 47 °/s turn. Left to right: initial guess, old two-stage, joint pinhole, joint + distortion (median 4.47 / 6.58 / 2.79 / 2.73 px on this frame).</sub></td>
+  </tr>
+  <tr>
+    <td><img src="results/kitti/drive_0005/dt_profile.png" alt="KITTI dt cost profile at the GT pose for 0 and +/-30 ms injected shifts"></td>
+    <td><img src="results/joint_distortion/dt_profile.png" alt="huntington dt cost profile, pose fixed and pose re-optimised"></td>
+  </tr>
+  <tr>
+    <td><sub>Δt cost at the ground-truth pose: the minimum moves by the injected ±30 ms (5 ms grid).</sub></td>
+    <td><sub>Δt cost with the pose fixed (left) and re-optimised (right): a single minimum near +16.9 ms; the old −120 ms alias is gone.</sub></td>
+  </tr>
+</table>
+
+<details>
+<summary><b>How it works</b></summary>
 
 1. **Ego-motion.** Scan-to-map LiDAR odometry gives a continuous trajectory (checked against GPS / OXTS speed).
 2. **Per-point deskew.** Each LiDAR point is moved from its own capture time to the image exposure time `s_C − Δt` along that trajectory.
@@ -47,7 +66,10 @@ Final estimate (joint + distortion): **Δt = +16.94 ± 2.42 ms**, k1 = −0.344 
 
 Time convention: `t_C = t_L + Δt`, i.e. an image stamped `s_C` was exposed at LiDAR time `s_C − Δt`.
 
-## Quickstart
+</details>
+
+<details>
+<summary><b>Quickstart: install, run on your own MCAP, run the KITTI validation</b></summary>
 
 ```bash
 git clone https://github.com/gautham-ramkumar/Camera-LiDAR-Temporal-Calibration.git
@@ -74,7 +96,10 @@ python scripts/run_kitti_calibration.py \
 
 Useful options: `--draws`, `--rot-deg MIN MAX`, `--trans-cm MIN MAX`, `--dt-ms`, `--shifts`, `--workers`. A full 0005 run takes about 17 min on 8 CPUs.
 
-## Repository layout
+</details>
+
+<details>
+<summary><b>Repository layout</b></summary>
 
 ```
 calib/
@@ -95,6 +120,8 @@ docs/                 detailed write-ups
 tests/                pytest suite
 ```
 
+</details>
+
 ## Documentation
 
 - [docs/kitti_validation.md](docs/kitti_validation.md): KITTI method, ground-truth construction, full error tables, failure analysis.
@@ -102,8 +129,11 @@ tests/                pytest suite
 - [docs/time_offset_reconciliation.md](docs/time_offset_reconciliation.md): why the stamp offset (−19.49 ms) and the estimated Δt (+16.9 ms) differ.
 - [papers/REFERENCES.md](papers/REFERENCES.md): related work.
 
-## Caveats
+<details>
+<summary><b>Caveats</b></summary>
 
 - `huntington.mcap` has no ground truth and its camera intrinsics are held fixed; its translation still needs checking against a physical mount measurement.
 - KITTI has no published Δt; Δt accuracy is judged against the camera trigger time and injected shifts.
 - The huntington results in `results/joint*` predate a small optimiser safeguard added during KITTI validation (keep the best evaluated point) and have not been re-run.
+
+</details>
