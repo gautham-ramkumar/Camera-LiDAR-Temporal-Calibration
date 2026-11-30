@@ -155,7 +155,8 @@ def _solve_task(task):
     P = jc.JointProblem(frames, traj, K, T0)
     x0 = np.zeros(7)
     x0[6] = dt_start
-    s = jc.solve_joint(P, x0, bounds=KITTI_BOUNDS, maxfev=6000)
+    s = jc.solve_joint(P, x0, bounds=KITTI_BOUNDS, maxfev=6000,
+                       bounded_line_search=G["bounded_line_search"])
     T_hat, dt_hat = s.pose(T0)
     return {"T": T_hat, "dt": dt_hat, "cost": float(s.cost), "nfev": int(s.nfev), "n_frames": len(frames),
             "n_points": int(P.n_points), "at_bound": [k for k, v in s.at_bound.items() if v],
@@ -200,6 +201,8 @@ def main():
     ap.add_argument("--workers", type=int, default=7)
     ap.add_argument("--seed", type=int, default=2026)
     ap.add_argument("--direction-check", action="store_true", help="also score the wrong spin direction")
+    ap.add_argument("--line-search", choices=("bounded", "local"), default="local",
+                    help="Powell line search: SciPy bounded (repo default) or local Brent with a wall")
     args = ap.parse_args()
 
     t_start = time.time()
@@ -226,7 +229,7 @@ def main():
     blk = ((idx - idx[0]) // args.block) % 2
     train_idx, test_idx = idx[blk == 0], idx[blk == 1]
 
-    G.update(traj=traj, K=K, train_idx=train_idx)
+    G.update(traj=traj, K=K, train_idx=train_idx, bounded_line_search=(args.line_search == "bounded"))
 
     def setup(key, shift):
         c = cache if shift == 0.0 else KittiCache(args.drive_dir, args.calib_dir, image_time_shift=shift)
@@ -270,8 +273,9 @@ def main():
     # A: GT start (base + shifts)
     for key in ["base"] + [k for k in G if k.startswith("shift_")]:
         sh = G[key]["shift"]
-        tasks.append((key, T_gt, dt_ref + sh, dt_ref + sh))
-        meta.append(("gt_start", key, -1, None))
+        for ds in (dt_ref + sh,) + START_DTS:
+            tasks.append((key, T_gt, dt_ref + sh, ds))
+            meta.append(("gt_start", key, -1, ds == dt_ref + sh))
     # B: perturbation draws on base
     draws = []
     for i in range(args.draws):
@@ -308,15 +312,17 @@ def main():
     report["test_median_px_at_gt"] = gt_px
 
     gt_start = {}
-    for (kind, key, i, _), r in zip(meta, res):
-        if kind == "gt_start":
+    for key in ["base"] + [k for k in G if k.startswith("shift_")]:
+        rs = [r for (kind, k, _, _), r in zip(meta, res) if kind == "gt_start" and k == key]
+        r = min(rs, key=lambda q: q["cost"])
+        if True:
             sh = G[key]["shift"]
             e = errors(r["T"], r["dt"], T_gt, dt_ref + sh)
             e.update(dt_est_ms=r["dt"] * 1e3, test_median_px=test_median(key, r["T"], r["dt"]),
-                     at_bound=r["at_bound"], n_frames=r["n_frames"], n_points=r["n_points"], nfev=r["nfev"])
+                     at_bound=r["at_bound"], n_frames=r["n_frames"], n_points=r["n_points"], nfev=r["nfev"],
+                     start_costs=[q["cost"] for q in rs])
             gt_start[key] = e
     report["gt_start"] = gt_start
-    base_dt_hat = gt_start["base"]["dt_est_ms"]
 
     def collect(key, ndraw):
         rows = []
@@ -333,7 +339,7 @@ def main():
                    "multi_start": errors(best["T"], best["dt"], T_gt, dt_ref + sh),
                    "single_start": errors(single["T"], single["dt"], T_gt, dt_ref + sh),
                    "dt_est_ms": best["dt"] * 1e3,
-                   "dt_shift_recovered_ms": best["dt"] * 1e3 - base_dt_hat,
+                   "dt_est_raw_ms": best["dt"] * 1e3,
                    "test_median_px_init": test_median(key, T0, dt0 + (sh if key != "base" else 0.0)),
                    "test_median_px_est": test_median(key, best["T"], best["dt"]),
                    "best_start_dt_ms": best["dt_start"] * 1e3,
@@ -352,16 +358,29 @@ def main():
 
     report["draws"] = {}
     report["summary"] = {}
+    base_dt = {}
     for key in ["base"] + [k for k in G if k.startswith("shift_")]:
         rows = collect(key, args.draws if key == "base" else args.shift_draws)
+        for r in rows:
+            if key == "base":
+                base_dt[r["draw"]] = r["dt_est_raw_ms"]
+            # same draw (same R, t perturbation) solved on base vs shifted stamps
+            r["dt_shift_recovered_ms"] = r["dt_est_raw_ms"] - base_dt.get(r["draw"], np.nan)
+        ok = [r for r in rows if r["multi_start"]["rot_deg"] < 0.5 and r["multi_start"]["trans_cm"] < 5
+              and abs(r["multi_start"]["dt_ms"]) < 5]
+        report.setdefault("success", {})[key] = {"n": len(rows), "n_success": len(ok),
+                                                 "criterion": "rot<0.5 deg, |t|<5 cm, |dt err|<5 ms"}
         report["draws"][key] = rows
         report["summary"][key] = {f: summarise(rows, f) for f in ("init", "single_start", "multi_start")}
         report["summary"][key]["test_median_px_est_median"] = float(np.median([r["test_median_px_est"] for r in rows]))
         report["summary"][key]["test_median_px_init_median"] = float(np.median([r["test_median_px_init"] for r in rows]))
         if key != "base":
             rec = np.array([r["dt_shift_recovered_ms"] for r in rows])
+            rec = rec[np.isfinite(rec)]
+            report["summary"][key]["dt_shift_recovered_ms_median"] = float(np.median(rec))
             report["summary"][key]["dt_shift_recovered_ms_mean"] = float(rec.mean())
             report["summary"][key]["dt_shift_recovered_ms_std"] = float(rec.std(ddof=1)) if len(rec) > 1 else 0.0
+    report["line_search"] = args.line_search
     report["runtime_s"] = {"solves": solve_time, "total": time.time() - t_start, "n_solves": len(tasks)}
     (out / "metrics.json").write_text(json.dumps(report, indent=1))
 

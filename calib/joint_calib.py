@@ -446,6 +446,8 @@ def solve_joint(
     frame_weights: Optional[np.ndarray] = None,
     fix_mask: Optional[Sequence[bool]] = None,
     maxfev: int = 5000,
+    max_restarts: int = 3,
+    bounded_line_search: bool = True,
 ) -> JointSolution:
     """One optimiser over (R, t, Δt) and any active distortion parameters at once.
 
@@ -455,6 +457,13 @@ def solve_joint(
     is used instead, with a coarse-to-fine robust scale (Cauchy 15 px, then
     5 px) as continuation. Both stages move all active parameters together;
     nothing is estimated in a separate stage.
+
+    ``bounded_line_search=False`` runs Powell without SciPy's bound handling:
+    with bounds, each line search is a golden-section search over the *whole*
+    feasible segment (``fminbound``), which does not include the current point
+    and on this multimodal cost can jump to a distant, worse basin. Without
+    bounds the line search brackets locally (Brent) from the current point;
+    the box is then enforced by clipping plus a steep quadratic wall.
 
     ``fix_mask`` freezes parameters and is used only for diagnostics (Δt
     profile, per-window Δt), never for the main joint estimate.
@@ -476,19 +485,36 @@ def solve_joint(
     nfev = 0
     for c in scales:
         problem.cauchy_px = float(c)
+        best = [np.inf, None]
 
         def f(z):
             xx = x.copy()
-            xx[free] = np.clip(z * xscale[free], lo[free], hi[free])
-            return problem.cost(xx, frame_weights)
+            raw = z * xscale[free]
+            xx[free] = np.clip(raw, lo[free], hi[free])
+            v = problem.cost(xx, frame_weights)
+            if not bounded_line_search:
+                # outside the box: cost of the clipped point plus a steep wall
+                v += 1e3 * float(np.sum(((raw - xx[free]) / xscale[free]) ** 2))
+            if v < best[0]:
+                best[0], best[1] = v, xx[free].copy()
+            return v
 
-        res = minimize(
-            f, x[free] / xscale[free], method="Powell",
-            bounds=list(zip(lo[free] / xscale[free], hi[free] / xscale[free])),
-            options={"xtol": 1e-3, "ftol": 1e-7, "maxfev": maxfev},
-        )
-        x[free] = np.clip(res.x * xscale[free], lo[free], hi[free])
-        nfev += int(res.nfev)
+        # Bounded Powell (seen with SciPy 1.18) can terminate on a point that is
+        # worse than one it already evaluated, even worse than its start. Never
+        # return anything but the best evaluated point, and restart Powell from
+        # it (fresh directions) while that keeps helping.
+        for _restart in range(max_restarts + 1):
+            res = minimize(
+                f, x[free] / xscale[free], method="Powell",
+                bounds=(list(zip(lo[free] / xscale[free], hi[free] / xscale[free]))
+                        if bounded_line_search else None),
+                options={"xtol": 1e-3, "ftol": 1e-7, "maxfev": maxfev},
+            )
+            nfev += int(res.nfev)
+            x[free] = np.clip(res.x * xscale[free], lo[free], hi[free])
+            if best[1] is None or best[0] >= float(res.fun):
+                break
+            x[free] = best[1]
     problem.cauchy_px = float(scales[-1])
     return JointSolution(x, problem.cost(x, frame_weights), nfev, _at_bound(x, bounds, free, names), x0_arr)
 

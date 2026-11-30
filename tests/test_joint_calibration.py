@@ -270,3 +270,29 @@ def test_joint_recovers_pose_time_and_radial_distortion():
     assert np.linalg.norm(t_e - t_t) < 0.04
     assert abs(d_e[0] - d_t[0]) < 0.05
     assert not any(sol.at_bound.values())
+
+
+def test_solve_joint_never_returns_worse_than_evaluated(monkeypatch):
+    """solve_joint keeps the best evaluated point even if Powell ends somewhere worse."""
+    import scipy.optimize as so
+
+    class Quad:
+        dist_model = "none"
+        cauchy_px = 5.0
+
+        def cost(self, x, frame_weights=None):
+            return float(np.sum((np.asarray(x) - 0.001) ** 2))
+
+    real = so.minimize
+
+    def bad_minimize(f, z0, **kw):
+        r = real(f, z0, **kw)
+        f(np.asarray(z0) + 3.0)          # evaluate a far, worse point
+        r.x = np.asarray(z0) + 3.0       # and pretend Powell ended there
+        r.fun = f(r.x)
+        return r
+
+    monkeypatch.setattr(so, "minimize", bad_minimize)
+    prob = Quad()
+    sol = jc.solve_joint(prob, np.zeros(7), scales=(5.0,))
+    assert prob.cost(sol.x) <= prob.cost(np.zeros(7)) + 1e-12
