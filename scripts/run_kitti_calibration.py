@@ -201,8 +201,11 @@ def main():
     ap.add_argument("--workers", type=int, default=7)
     ap.add_argument("--seed", type=int, default=2026)
     ap.add_argument("--direction-check", action="store_true", help="also score the wrong spin direction")
-    ap.add_argument("--line-search", choices=("bounded", "local"), default="local",
+    ap.add_argument("--line-search", choices=("bounded", "local"), default="bounded",
                     help="Powell line search: SciPy bounded (repo default) or local Brent with a wall")
+    ap.add_argument("--rot-deg", type=float, nargs=2, default=[2.0, 5.0], help="perturbation rotation range")
+    ap.add_argument("--trans-cm", type=float, nargs=2, default=[10.0, 20.0], help="perturbation translation range")
+    ap.add_argument("--dt-ms", type=float, default=50.0, help="perturbation Δt half-range")
     args = ap.parse_args()
 
     t_start = time.time()
@@ -279,7 +282,8 @@ def main():
     # B: perturbation draws on base
     draws = []
     for i in range(args.draws):
-        dR, dtr, ddt = random_perturbation(rng)
+        dR, dtr, ddt = random_perturbation(rng, tuple(args.rot_deg), tuple(np.array(args.trans_cm) / 100.0),
+                                           args.dt_ms / 1e3)
         T0 = perturb(T_gt, dR, dtr)
         dt0 = dt_ref + ddt
         draws.append((T0, dt0))
@@ -358,29 +362,42 @@ def main():
 
     report["draws"] = {}
     report["summary"] = {}
-    base_dt = {}
+    def is_ok(r):
+        return r["multi_start"]["rot_deg"] < 0.5 and r["multi_start"]["trans_cm"] < 5 and abs(r["multi_start"]["dt_ms"]) < 5
+
+    base_ref = None
     for key in ["base"] + [k for k in G if k.startswith("shift_")]:
         rows = collect(key, args.draws if key == "base" else args.shift_draws)
+        ok = [r for r in rows if is_ok(r)]
         for r in rows:
-            if key == "base":
-                base_dt[r["draw"]] = r["dt_est_raw_ms"]
-            # same draw (same R, t perturbation) solved on base vs shifted stamps
-            r["dt_shift_recovered_ms"] = r["dt_est_raw_ms"] - base_dt.get(r["draw"], np.nan)
-        ok = [r for r in rows if r["multi_start"]["rot_deg"] < 0.5 and r["multi_start"]["trans_cm"] < 5
-              and abs(r["multi_start"]["dt_ms"]) < 5]
+            r["success"] = is_ok(r)
+        if key == "base":
+            # Δt the method finds on unshifted stamps: median over converged draws
+            base_ref = float(np.median([r["dt_est_raw_ms"] for r in ok])) if ok else gt_start["base"]["dt_est_ms"]
+            report["base_dt_estimate_ms"] = base_ref
+        for r in rows:
+            r["dt_shift_recovered_ms"] = r["dt_est_raw_ms"] - base_ref
         report.setdefault("success", {})[key] = {"n": len(rows), "n_success": len(ok),
                                                  "criterion": "rot<0.5 deg, |t|<5 cm, |dt err|<5 ms"}
         report["draws"][key] = rows
         report["summary"][key] = {f: summarise(rows, f) for f in ("init", "single_start", "multi_start")}
+        if ok:
+            report["summary"][key]["multi_start_converged_only"] = summarise(ok, "multi_start")
+            report["summary"][key]["test_median_px_est_converged_median"] = float(np.median([r["test_median_px_est"] for r in ok]))
+        fails = [r for r in rows if not r["success"]]
+        if fails:
+            report["summary"][key]["test_median_px_est_failed"] = [r["test_median_px_est"] for r in fails]
         report["summary"][key]["test_median_px_est_median"] = float(np.median([r["test_median_px_est"] for r in rows]))
         report["summary"][key]["test_median_px_init_median"] = float(np.median([r["test_median_px_init"] for r in rows]))
         if key != "base":
-            rec = np.array([r["dt_shift_recovered_ms"] for r in rows])
-            rec = rec[np.isfinite(rec)]
+            rec = np.array([r["dt_shift_recovered_ms"] for r in rows if r["success"]])
+            if rec.size == 0:
+                rec = np.array([np.nan])
             report["summary"][key]["dt_shift_recovered_ms_median"] = float(np.median(rec))
             report["summary"][key]["dt_shift_recovered_ms_mean"] = float(rec.mean())
             report["summary"][key]["dt_shift_recovered_ms_std"] = float(rec.std(ddof=1)) if len(rec) > 1 else 0.0
     report["line_search"] = args.line_search
+    report["perturbation"] = {"rot_deg": args.rot_deg, "trans_cm": args.trans_cm, "dt_ms": args.dt_ms}
     report["runtime_s"] = {"solves": solve_time, "total": time.time() - t_start, "n_solves": len(tasks)}
     (out / "metrics.json").write_text(json.dumps(report, indent=1))
 
@@ -391,13 +408,15 @@ def main():
     for ax, (m, lab) in zip(axs, (("rot_deg", "rotation error [deg]"), ("trans_cm", "translation error [cm]"),
                                   ("dt_ms", "|Δt error| [ms]"))):
         ax.bar(xs - 0.2, [abs(r["init"][m]) for r in rows], 0.4, label="initial guess", color="#bbbbbb")
-        ax.bar(xs + 0.2, [abs(r["multi_start"][m]) for r in rows], 0.4, label="joint estimate", color="#1f77b4")
+        ax.bar(xs + 0.2, [abs(r["multi_start"][m]) for r in rows], 0.4, label="joint estimate",
+               color=["#1f77b4" if r["success"] else "#d62728" for r in rows])
         g = abs(gt_start["base"][m])
         ax.axhline(g, color="k", ls="--", lw=1, label="solve started at GT")
         ax.set_xlabel("draw")
         ax.set_title(lab)
         ax.set_xticks(xs)
-    axs[0].legend(fontsize=8)
+        ax.set_yscale("log")
+    axs[0].legend(fontsize=8, title="red = not converged", title_fontsize=8)
     fig.suptitle(f"KITTI {report['drive']}: perturbation recovery vs ground truth (Δt vs trigger reference {dt_ref*1e3:+.1f} ms)")
     fig.tight_layout()
     fig.savefig(out / "errors_per_draw.png", dpi=120)
