@@ -32,28 +32,25 @@ Final estimate (joint + distortion): **Δt = +16.94 ± 2.42 ms**, k1 = −0.344 
 
 ## Figures
 
-<table>
-  <tr>
-    <th width="50%">KITTI drive 0005 (ground truth available)</th>
-    <th width="50%">huntington.mcap (own recording)</th>
-  </tr>
-  <tr>
-    <td><img src="results/kitti/drive_0005/overlay_before_after.jpg" alt="KITTI 0005: perturbed start, joint estimate, ground truth"></td>
-    <td><img src="results/joint_distortion/overlays/overlay_00_t073p5s_test_yaw47dps.png" alt="huntington held-out frame at 47 deg/s: initial, two-stage, joint pinhole, joint k1_k2"></td>
-  </tr>
-  <tr>
-    <td><sub>Held-out frame. Top to bottom: perturbed start, joint estimate, KITTI ground truth. Green &lt; 2 px, yellow &lt; 5 px, red &ge; 5 px from the nearest image edge.</sub></td>
-    <td><sub>Held-out frame during a 47 °/s turn. Left to right: initial guess, old two-stage, joint pinhole, joint + distortion (median 4.47 / 6.58 / 2.79 / 2.73 px on this frame).</sub></td>
-  </tr>
-  <tr>
-    <td><img src="results/kitti/drive_0005/dt_profile.png" alt="KITTI dt cost profile at the GT pose for 0 and +/-30 ms injected shifts"></td>
-    <td><img src="results/joint_distortion/dt_profile.png" alt="huntington dt cost profile, pose fixed and pose re-optimised"></td>
-  </tr>
-  <tr>
-    <td><sub>Δt cost at the ground-truth pose: the minimum moves by the injected ±30 ms (5 ms grid).</sub></td>
-    <td><sub>Δt cost with the pose fixed (left) and re-optimised (right): a single minimum near +16.9 ms; the old −120 ms alias is gone.</sub></td>
-  </tr>
-</table>
+### KITTI drive 0005 (ground truth available)
+
+<p align="center"><img src="results/kitti/drive_0005/overlay_before_after.jpg" width="100%" alt="KITTI 0005: perturbed start, joint estimate, ground truth"></p>
+
+<sub>Held-out frame. Top to bottom: perturbed start, joint estimate, KITTI ground truth. Green &lt; 2 px, yellow &lt; 5 px, red &ge; 5 px from the nearest image edge.</sub>
+
+<p align="center"><img src="results/kitti/drive_0005/dt_profile.png" width="100%" alt="KITTI dt cost profile at the GT pose for 0 and +/-30 ms injected shifts"></p>
+
+<sub>Δt cost at the ground-truth pose: the minimum moves by the injected ±30 ms (5 ms grid).</sub>
+
+### huntington.mcap (own recording)
+
+<p align="center"><img src="results/joint_distortion/overlays/overlay_00_t073p5s_test_yaw47dps.png" width="100%" alt="huntington held-out frame at 47 deg/s: initial, two-stage, joint pinhole, joint k1_k2"></p>
+
+<sub>Held-out frame during a 47 °/s turn. Left to right: initial guess, old two-stage, joint pinhole, joint + distortion (median 4.47 / 6.58 / 2.79 / 2.73 px on this frame).</sub>
+
+<p align="center"><img src="results/joint_distortion/dt_profile.png" width="100%" alt="huntington dt cost profile, pose fixed and pose re-optimised"></p>
+
+<sub>Δt cost with the pose fixed (left) and re-optimised (right): a single minimum near +16.9 ms; the old −120 ms alias is gone.</sub>
 
 <details>
 <summary><b>How it works</b></summary>
