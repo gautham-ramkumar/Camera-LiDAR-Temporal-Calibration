@@ -6,3 +6,8 @@ calib_eval_outputs/
 .venv/
 .pytest_cache/
 outputs/
+# KITTI raw data and per-scan caches (never commit)
+kitti_data/
+*_extract/
+*_sync/
+_calib_cache/
